@@ -168,6 +168,22 @@ struct PaceTooltip: View {
     }
 }
 
+enum MenuBarStyle: String, CaseIterable {
+    case standard, small, rings, split, segments
+
+    static let key = "menu_bar_style"
+
+    var title: String {
+        switch self {
+        case .standard: return "Status Bar Standard"
+        case .small: return "Status Bar Small"
+        case .rings: return "Rings"
+        case .split: return "Split"
+        case .segments: return "Segments"
+        }
+    }
+}
+
 struct MenuBarUsageView: View {
     struct Window {
         let label: String
@@ -176,12 +192,14 @@ struct MenuBarUsageView: View {
         let pace: PaceMarker?
 
         var percentage: String { "\(Int((value * 100).rounded()))%" }
+        var shortLabel: String { String(label.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces) }
+        var fraction: Double { min(1, max(0, value)) }
+        var tint: Color { UsageBar.color(for: value) }
         var summary: String {
             "\(label): \(percentage) used" + (reset.map { ", Resets \($0)" } ?? "")
         }
     }
 
-    static let styleKey = "menu_bar_style"
     private static let logo: NSImage? = {
         let image = Bundle.main.url(forResource: "ChatGPTMark", withExtension: "svg")
             .flatMap { NSImage(contentsOf: $0) }
@@ -191,6 +209,7 @@ struct MenuBarUsageView: View {
     }()
 
     let windows: [Window]
+    let style: MenuBarStyle
 
     var body: some View {
         HStack(spacing: 5) {
@@ -199,32 +218,90 @@ struct MenuBarUsageView: View {
                 .scaledToFit()
                 .frame(width: 16, height: 16)
             if !windows.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(windows.indices, id: \.self) { index in
-                        row(windows[index])
-                    }
-                }
-                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                metrics.font(.system(size: 8.5, weight: .medium).monospacedDigit())
             }
         }
         .padding(.horizontal, 6)
         .fixedSize()
     }
 
-    private func row(_ window: Window) -> some View {
+    @ViewBuilder private var metrics: some View {
+        switch style {
+        case .standard, .small, .segments:
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(windows.indices, id: \.self) { index in
+                    row(windows[index], segmented: style == .segments)
+                }
+            }
+        case .rings, .split:
+            HStack(spacing: 6) {
+                ForEach(windows.indices, id: \.self) { index in
+                    if index > 0 {
+                        Rectangle().fill(Color.primary.opacity(0.25)).frame(width: 1, height: 12)
+                    }
+                    column(windows[index], ring: style == .rings)
+                }
+            }
+        }
+    }
+
+    private func row(_ window: Window, segmented: Bool) -> some View {
         HStack(spacing: 4) {
-            UsageBar(value: window.value, color: UsageBar.color(for: window.value),
-                     pace: window.pace, height: 4)
-                .frame(width: 28)
-            ZStack(alignment: .trailing) {
-                Text("100%").hidden()
-                Text(window.percentage)
+            if segmented {
+                HStack(spacing: 1) {
+                    ForEach(0..<5) { segment in
+                        let fill = min(1, max(0, window.fraction * 5 - Double(segment)))
+                        Capsule().fill(Color.primary.opacity(0.18))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(window.tint).frame(width: 4 * fill)
+                            }
+                            .frame(width: 4, height: 5)
+                    }
+                }
+            } else {
+                UsageBar(value: window.value, color: window.tint, pace: window.pace, height: 4)
+                    .frame(width: 28)
             }
-            ZStack(alignment: .leading) {
-                // Reserve room for the longest countdown so the item doesn't shift as it ticks.
-                Text("Resets in 23h 59m").hidden()
-                Text(window.reset.map { "Resets \($0)" } ?? "–")
+            percentage(window)
+            countdown(window, compact: segmented)
+        }
+    }
+
+    private func column(_ window: Window, ring: Bool) -> some View {
+        HStack(spacing: 4) {
+            if ring {
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.18), lineWidth: 2)
+                    if window.fraction > 0 {
+                        Circle().trim(from: 0, to: window.fraction)
+                            .stroke(window.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
+                .frame(width: 13, height: 13)
             }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    if !ring { Text(window.shortLabel).fontWeight(.regular) }
+                    percentage(window, weight: .semibold)
+                }
+                countdown(window, compact: true)
+            }
+        }
+    }
+
+    private func percentage(_ window: Window, weight: Font.Weight = .medium) -> some View {
+        ZStack(alignment: .trailing) {
+            Text("100%").fontWeight(weight).hidden()
+            Text(window.percentage).fontWeight(weight)
+        }
+    }
+
+    private func countdown(_ window: Window, compact: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            // Reserve room for the longest countdown so the item doesn't shift as it ticks.
+            Text(compact ? "in 23h 59m" : "Resets in 23h 59m").hidden()
+            Text(window.reset.map { compact ? $0 : "Resets \($0)" } ?? "–")
         }
     }
 }
@@ -596,8 +673,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func setMenuBarStyle(_ style: String) {
-        UserDefaults.standard.set(style, forKey: MenuBarUsageView.styleKey)
+    func setMenuBarStyle(_ style: MenuBarStyle) {
+        UserDefaults.standard.set(style.rawValue, forKey: MenuBarStyle.key)
         refreshMenuBar()
     }
 
@@ -629,10 +706,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.toolTip = summary.joined(separator: "\n")
         button.setAccessibilityValue(summary.joined(separator: ". "))
 
-        if UserDefaults.standard.string(forKey: MenuBarUsageView.styleKey) == "small" {
-            button.image = nil
-            button.title = ""
-            let root = MenuBarUsageView(windows: windows)
+        let style = UserDefaults.standard.string(forKey: MenuBarStyle.key).flatMap(MenuBarStyle.init(rawValue:)) ?? .standard
+        if style != .standard {
+            if button.image != nil { button.image = nil }
+            if !button.title.isEmpty { button.title = "" }
+            let root = MenuBarUsageView(windows: windows, style: style)
             let host: MenuBarHostingView
             if let menuBarView = menuBarView {
                 host = menuBarView
@@ -1759,7 +1837,7 @@ struct UsageView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("appearance_mode") private var appearanceMode: String = "system"
     @AppStorage("reset_time_style") private var resetTimeStyle: String = "countdown"
-    @AppStorage(MenuBarUsageView.styleKey) private var menuBarStyle: String = "standard"
+    @AppStorage(MenuBarStyle.key) private var menuBarStyle: MenuBarStyle = .standard
     @State private var now = Date()
     private let minuteTicker = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
@@ -2284,10 +2362,17 @@ struct UsageView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Menu bar display")
                             .font(.caption)
-                        ChoicePills(selection: Binding(
-                            get: { menuBarStyle },
-                            set: { (NSApp.delegate as? AppDelegate)?.setMenuBarStyle($0) }
-                        ), options: [("Status Bar Standard", "standard"), ("Status Bar Small", "small")])
+                        let selection = Binding(
+                            get: { menuBarStyle.rawValue },
+                            set: { rawValue in
+                                guard let style = MenuBarStyle(rawValue: rawValue) else { return }
+                                menuBarStyle = style
+                                (NSApp.delegate as? AppDelegate)?.setMenuBarStyle(style)
+                            }
+                        )
+                        let styles = MenuBarStyle.allCases
+                        ChoicePills(selection: selection, options: styles.prefix(2).map { ($0.title, $0.rawValue) })
+                        ChoicePills(selection: selection, options: styles.dropFirst(2).map { ($0.title, $0.rawValue) })
                     }
 
                     Divider()
