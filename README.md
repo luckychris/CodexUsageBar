@@ -24,12 +24,12 @@ Click the CodexUsageBar icon and go to **Settings → Menu bar display**. Your c
 | Layout | Preview | What it shows |
 | --- | --- | --- |
 | **Status Bar Standard** (default) | <img src="website/menu-bar-standard.png" width="202" alt="Green chevron and 18% usage"> | The original colored chevron and the primary usage percentage. |
-| **Status Bar Small** | <img src="website/menu-bar-small.png" width="202" alt="ChatGPT icon and stacked progress bars at 18% and 76%, with reset times"> | The ChatGPT icon and slim, stacked progress bars with percentages and reset countdowns. |
-| **Rings** | <img src="website/menu-bar-rings.png" width="202" alt="Side-by-side progress rings at 18% and 76%, with reset times"> | Side-by-side progress rings with percentages and reset countdowns. |
-| **Split** | <img src="website/menu-bar-split.png" width="202" alt="Session and Weekly columns at 18% and 76%, with reset times"> | Labeled columns with percentages and reset countdowns, without progress graphics. |
-| **Segments** | <img src="website/menu-bar-segments.png" width="202" alt="Stacked segmented meters at 18% and 76%, with reset times"> | Stacked segmented meters with percentages and compact reset countdowns. |
+| **Status Bar Small** | <img src="website/menu-bar-small.png" width="202" alt="ChatGPT icon and stacked progress bars at 18% and 56%, with reset times"> | The ChatGPT icon and slim, stacked progress bars with percentages and reset countdowns. |
+| **Rings** | <img src="website/menu-bar-rings.png" width="202" alt="Side-by-side progress rings at 18% and 56%, with reset times"> | Side-by-side progress rings with percentages and reset countdowns. |
+| **Split** | <img src="website/menu-bar-split.png" width="202" alt="Session and Weekly columns at 18% and 56%, with reset times"> | Labeled columns with colored markers, percentages, and reset countdowns. |
+| **Segments** | <img src="website/menu-bar-segments.png" width="202" alt="Stacked segmented meters at 18% and 56%, with reset times"> | Stacked segmented meters with percentages and compact reset countdowns. |
 
-The four alternatives to Standard show both usage windows when your plan provides them. Click the menu bar item in any layout to open the full usage popover.
+The four alternatives show the primary window in green and the secondary window in orange when your plan provides both. These colors identify the windows, not the warning level. Click the menu bar item in any layout to open the full usage popover.
 
 ## Install
 

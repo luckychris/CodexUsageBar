@@ -190,11 +190,11 @@ struct MenuBarUsageView: View {
         let value: Double
         let reset: String?
         let pace: PaceMarker?
+        let tint: Color
 
         var percentage: String { "\(Int((value * 100).rounded()))%" }
         var shortLabel: String { String(label.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces) }
         var fraction: Double { min(1, max(0, value)) }
-        var tint: Color { UsageBar.color(for: value) }
         var summary: String {
             "\(label): \(percentage) used" + (reset.map { ", Resets \($0)" } ?? "")
         }
@@ -279,6 +279,8 @@ struct MenuBarUsageView: View {
                     }
                 }
                 .frame(width: 13, height: 13)
+            } else {
+                Circle().fill(window.tint).frame(width: 4, height: 4)
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
@@ -683,21 +685,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let now = Date()
         var windows: [MenuBarUsageView.Window] = []
 
-        func addWindow(_ label: String, _ value: Double, _ reset: Date?, _ seconds: Int) {
+        func addWindow(_ label: String, _ value: Double, _ reset: Date?, _ seconds: Int, tint: Color) {
             windows.append(.init(label: label, value: value,
                                  reset: reset.map { UsageView.timeLeft($0, from: now) },
                                  pace: UsageView.paceMarker(used: value, resetsAt: reset,
                                                            window: TimeInterval(seconds), now: now,
-                                                           enabled: usageManager.paceMarkerEnabled)))
+                                                           enabled: usageManager.paceMarkerEnabled),
+                                 tint: tint))
         }
 
         if usageManager.hasPrimaryWindow {
             addWindow(usageManager.sessionLabel, usageManager.sessionPercentage,
-                      usageManager.sessionResetsAt, usageManager.sessionWindowSeconds)
+                      usageManager.sessionResetsAt, usageManager.sessionWindowSeconds, tint: .green)
         }
         if usageManager.hasWeekly {
             addWindow(usageManager.weeklyLabel, usageManager.weeklyPercentage,
-                      usageManager.weeklyResetsAt, usageManager.weeklyWindowSeconds)
+                      usageManager.weeklyResetsAt, usageManager.weeklyWindowSeconds, tint: .orange)
         }
 
         var summary = windows.map(\.summary)
