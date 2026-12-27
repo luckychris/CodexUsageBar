@@ -37,6 +37,7 @@ struct ChoicePills: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(2)
@@ -86,6 +87,7 @@ struct UsageBar: View {
     let value: Double
     let color: Color
     var pace: PaceMarker? = nil
+    var height: CGFloat = 6
 
     @State private var isHovering = false
 
@@ -122,12 +124,18 @@ struct UsageBar: View {
                 }
             }
         }
-        .frame(height: 6)
+        .frame(height: height)
         // Hover, not .help(): the popover is never the key window (nothing calls
         // NSApp.activate) and AppKit tooltips don't fire in an inactive one — the
         // same reason PasteableNSTextView implements Cmd-V by hand. Tracked on the
         // whole bar, since a 1.5pt tick is nothing to aim at.
         .onHover { isHovering = $0 }
+    }
+
+    static func color(for value: Double) -> Color {
+        if value < 0.7 { return .green }
+        if value < 0.9 { return .orange }
+        return .red
     }
 }
 
@@ -160,8 +168,89 @@ struct PaceTooltip: View {
     }
 }
 
+struct MenuBarUsageView: View {
+    struct Window {
+        let label: String
+        let value: Double
+        let reset: String?
+        let pace: PaceMarker?
+
+        var percentage: String { "\(Int((value * 100).rounded()))%" }
+        var summary: String {
+            "\(label): \(percentage) used" + (reset.map { ", Resets \($0)" } ?? "")
+        }
+    }
+
+    static let styleKey = "menu_bar_style"
+    private static let logo: NSImage? = {
+        let image = Bundle.main.url(forResource: "ChatGPTMark", withExtension: "svg")
+            .flatMap { NSImage(contentsOf: $0) }
+            ?? NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: nil)
+        image?.isTemplate = true
+        return image
+    }()
+
+    let windows: [Window]
+
+    var body: some View {
+        HStack(spacing: 5) {
+            (Self.logo.map { Image(nsImage: $0) } ?? Image(systemName: "circle"))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 16, height: 16)
+            if !windows.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(windows.indices, id: \.self) { index in
+                        row(windows[index])
+                    }
+                }
+                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+            }
+        }
+        .padding(.horizontal, 6)
+        .fixedSize()
+    }
+
+    private func row(_ window: Window) -> some View {
+        HStack(spacing: 4) {
+            UsageBar(value: window.value, color: UsageBar.color(for: window.value),
+                     pace: window.pace, height: 4)
+                .frame(width: 28)
+            ZStack(alignment: .trailing) {
+                Text("100%").hidden()
+                Text(window.percentage)
+            }
+            ZStack(alignment: .leading) {
+                // Reserve room for the longest countdown so the item doesn't shift as it ticks.
+                Text("Resets in 23h 59m").hidden()
+                Text(window.reset.map { "Resets \($0)" } ?? "–")
+            }
+        }
+    }
+}
+
+// Let the native status button handle clicks, highlighting and accessibility.
+final class MenuBarHostingView: NSHostingView<MenuBarUsageView> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+final class PopupLayout: ObservableObject {
+    @Published var maxContentHeight: CGFloat = 600
+
+    static func availableArea(on screen: NSRect, below anchor: NSRect) -> NSRect {
+        let top = max(screen.minY, min(screen.maxY, anchor.minY))
+        return NSRect(x: screen.minX, y: screen.minY, width: screen.width, height: top - screen.minY)
+    }
+
+    func fit(in area: NSRect) {
+        // Leave room for the native popover's arrow and frame.
+        let height = min(600, max(1, floor(area.height) - 32))
+        if maxContentHeight != height { maxContentHeight = height }
+    }
+}
+
 // Main entry point
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var statusItem: NSStatusItem!
     var popover: NSPopover!
     var usageManager: UsageManager!
@@ -169,6 +258,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var updateManager: UpdateManager!
     var eventMonitor: Any?
     var hotKeyRef: EventHotKeyRef?
+    private var menuBarView: MenuBarHostingView?
+    private var menuBarTimer: Timer?
+    let popupLayout = PopupLayout()
+    private weak var observedPopupWindow: NSWindow?
+    private var popupPositionQueued = false
+    private var lastPopupArea: NSRect?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // NSUserNotification (deprecated but works without permissions for unsigned apps)
@@ -178,8 +273,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         if let button = statusItem.button {
-            // Create initial menu bar icon
-            updateStatusIcon(percentage: 0)
+            button.setAccessibilityLabel("Codex Usage")
             button.action = #selector(handleClick)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.target = self
@@ -190,19 +284,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Initialize managers
-        usageManager = UsageManager(statusItem: statusItem, delegate: self)
+        usageManager = UsageManager(delegate: self)
         statusManager = StatusManager()
         updateManager = UpdateManager()
+        refreshMenuBar()
+
+        let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+            self?.refreshMenuBar()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        menuBarTimer = timer
 
         // Create popover
         popover = NSPopover()
-        // Initial guess; SwiftUI's intrinsic size (capped at 600) will drive the actual size.
+        // SwiftUI's intrinsic size drives subsequent resizing.
         popover.contentSize = NSSize(width: 360, height: 320)
         popover.behavior = .transient
+        // Avoid animating from the position AppKit picks before applying the screen bounds.
+        popover.animates = false
+        popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: UsageView(
             usageManager: usageManager,
             statusManager: statusManager,
-            updateManager: updateManager
+            updateManager: updateManager,
+            popupLayout: popupLayout
         ))
 
         // Appearance preference: "system" (default) tracks the macOS light/dark
@@ -362,6 +467,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        menuBarTimer?.invalidate()
         unregisterGlobalHotKey()
     }
 
@@ -378,9 +484,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func handleClick() {
-        guard let event = NSApp.currentEvent else { return }
-
-        if event.type == .rightMouseUp {
+        if NSApp.currentEvent?.type == .rightMouseUp {
             // Right click - show menu
             let menu = NSMenu()
             let toggleItem = NSMenuItem(title: "Toggle Usage (⌘U)", action: #selector(togglePopover), keyEquivalent: "u")
@@ -398,13 +502,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openPopover() {
-        if let button = statusItem.button {
+        if let button = statusItem.button, !popover.isShown, let area = popupArea() {
             // Force UI refresh by updating percentages
             DispatchQueue.main.async {
                 self.usageManager.updatePercentages()
             }
 
+            popupLayout.fit(in: area)
+            lastPopupArea = area
+            if popover.contentSize.height > popupLayout.maxContentHeight {
+                popover.contentSize.height = popupLayout.maxContentHeight
+            }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            trackPopupWindow()
+            // The host window may only be attached on the next AppKit layout pass.
+            DispatchQueue.main.async { [weak self] in
+                if let self = self, self.popover.isShown { self.trackPopupWindow() }
+            }
 
             // Add event monitor to detect clicks outside the popover
             eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
@@ -416,8 +530,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func closePopover() {
-        popover.performClose(nil)
+        popover.close()
+    }
 
+    func popoverDidShow(_ notification: Notification) {
+        trackPopupWindow()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        let center = NotificationCenter.default
+        if let window = observedPopupWindow {
+            center.removeObserver(self, name: NSWindow.didMoveNotification, object: window)
+            center.removeObserver(self, name: NSWindow.didResizeNotification, object: window)
+        }
+        center.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        observedPopupWindow = nil
+        lastPopupArea = nil
         // Remove event monitor
         if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
@@ -425,49 +553,136 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func updateStatusIcon(percentage: Int) {
-        guard let button = statusItem.button else { return }
-
-        // Determine color based on percentage
-        let color: NSColor
-        if percentage < 70 {
-            color = NSColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1.0) // Green
-        } else if percentage < 90 {
-            color = NSColor(red: 1.0, green: 0.8, blue: 0.0, alpha: 1.0) // Yellow
-        } else {
-            color = NSColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1.0) // Red
-        }
-
-        // Create spark icon with color
-        let sparkIcon = createSparkIcon(color: color)
-
-        // Set image and title
-        button.image = sparkIcon
-        button.title = " \(percentage)%"
+    private func popupArea() -> NSRect? {
+        guard let button = statusItem.button, let window = button.window,
+              let screen = window.screen else { return lastPopupArea ?? NSScreen.main?.visibleFrame }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return PopupLayout.availableArea(on: screen.visibleFrame, below: anchor)
     }
 
-    func createSparkIcon(color: NSColor) -> NSImage {
-        let size = NSSize(width: 16, height: 16)
-        let image = NSImage(size: size)
+    private func trackPopupWindow() {
+        guard let window = popover.contentViewController?.view.window else { return }
+        if observedPopupWindow !== window {
+            let center = NotificationCenter.default
+            let action = #selector(popupGeometryDidChange)
+            center.addObserver(self, selector: action, name: NSWindow.didMoveNotification, object: window)
+            center.addObserver(self, selector: action, name: NSWindow.didResizeNotification, object: window)
+            center.addObserver(self, selector: action, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            observedPopupWindow = window
+        }
+        positionPopup()
+    }
 
-        image.lockFocus()
+    @objc private func popupGeometryDidChange(_ notification: Notification) {
+        // AppKit can re-anchor the popover when the status item changes width.
+        guard !popupPositionQueued else { return }
+        popupPositionQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.popupPositionQueued = false
+            self.positionPopup()
+        }
+    }
 
-        // Terminal-style chevron ">" — the CodexUsageBar mark.
-        let path = NSBezierPath()
-        path.lineWidth = 2.6
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        path.move(to: NSPoint(x: 4.5, y: 12.5))
-        path.line(to: NSPoint(x: 10.5, y: 8))
-        path.line(to: NSPoint(x: 4.5, y: 3.5))
+    private func positionPopup() {
+        guard let window = observedPopupWindow, let area = popupArea() else { return }
+        lastPopupArea = area
+        popupLayout.fit(in: area)
+        let frame = window.frame
+        let x = max(area.minX, min(frame.minX, area.maxX - frame.width))
+        let y = max(area.minY, area.maxY - frame.height)
+        if abs(frame.minX - x) >= 1 || abs(frame.minY - y) >= 1 {
+            window.setFrameOrigin(NSPoint(x: x, y: y))
+        }
+    }
 
-        color.setStroke()
-        path.stroke()
+    func setMenuBarStyle(_ style: String) {
+        UserDefaults.standard.set(style, forKey: MenuBarUsageView.styleKey)
+        refreshMenuBar()
+    }
 
-        image.unlockFocus()
-        image.isTemplate = false
+    func refreshMenuBar() {
+        guard let button = statusItem.button else { return }
+        let now = Date()
+        var windows: [MenuBarUsageView.Window] = []
 
-        return image
+        func addWindow(_ label: String, _ value: Double, _ reset: Date?, _ seconds: Int) {
+            windows.append(.init(label: label, value: value,
+                                 reset: reset.map { UsageView.timeLeft($0, from: now) },
+                                 pace: UsageView.paceMarker(used: value, resetsAt: reset,
+                                                           window: TimeInterval(seconds), now: now,
+                                                           enabled: usageManager.paceMarkerEnabled)))
+        }
+
+        if usageManager.hasPrimaryWindow {
+            addWindow(usageManager.sessionLabel, usageManager.sessionPercentage,
+                      usageManager.sessionResetsAt, usageManager.sessionWindowSeconds)
+        }
+        if usageManager.hasWeekly {
+            addWindow(usageManager.weeklyLabel, usageManager.weeklyPercentage,
+                      usageManager.weeklyResetsAt, usageManager.weeklyWindowSeconds)
+        }
+
+        var summary = windows.map(\.summary)
+        if let error = usageManager.errorMessage { summary.append(error) }
+        if summary.isEmpty { summary.append(usageManager.hasFetchedData ? "No usage limits available" : "Loading usage") }
+        button.toolTip = summary.joined(separator: "\n")
+        button.setAccessibilityValue(summary.joined(separator: ". "))
+
+        if UserDefaults.standard.string(forKey: MenuBarUsageView.styleKey) == "small" {
+            button.image = nil
+            button.title = ""
+            let root = MenuBarUsageView(windows: windows)
+            let host: MenuBarHostingView
+            if let menuBarView = menuBarView {
+                host = menuBarView
+                host.rootView = root
+            } else {
+                host = MenuBarHostingView(rootView: root)
+                host.autoresizingMask = [.width, .height]
+                button.addSubview(host)
+                menuBarView = host
+            }
+            let width = ceil(host.fittingSize.width)
+            if statusItem.length != width { statusItem.length = width }
+            host.frame = button.bounds
+        } else {
+            menuBarView?.removeFromSuperview()
+            menuBarView = nil
+            let percentage = Int((usageManager.sessionPercentage * 100).rounded())
+            let title = " \(percentage)%"
+            if button.title != title {
+                button.image = makeStandardStatusIcon(percentage: percentage)
+                button.title = title
+            }
+            if statusItem.length != NSStatusItem.variableLength {
+                statusItem.length = NSStatusItem.variableLength
+            }
+        }
+    }
+
+    private func makeStandardStatusIcon(percentage: Int) -> NSImage {
+        let color: NSColor
+        if percentage < 70 {
+            color = NSColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1)
+        } else if percentage < 90 {
+            color = NSColor(red: 1, green: 0.8, blue: 0, alpha: 1)
+        } else {
+            color = NSColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
+        }
+
+        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            let path = NSBezierPath()
+            path.lineWidth = 2.6
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.move(to: NSPoint(x: 4.5, y: 12.5))
+            path.line(to: NSPoint(x: 10.5, y: 8))
+            path.line(to: NSPoint(x: 4.5, y: 3.5))
+            color.setStroke()
+            path.stroke()
+            return true
+        }
     }
 }
 
@@ -532,6 +747,7 @@ class UsageManager: ObservableObject {
     @Published var sessionLabel: String = "Session"
     @Published var sessionResetsAt: Date?
     @Published var sessionWindowSeconds: Int = 0
+    private(set) var hasPrimaryWindow = false
     // Secondary window (typically the weekly limit); absent on some plans.
     @Published var hasWeekly: Bool = false
     @Published var weeklyUsage: Int = 0
@@ -559,12 +775,10 @@ class UsageManager: ObservableObject {
     @Published var shortcutEnabled: Bool = true
     @Published var paceMarkerEnabled: Bool = false
 
-    private var statusItem: NSStatusItem?
     private weak var delegate: AppDelegate?
     private var lastNotifiedThreshold: Int = 0
 
-    init(statusItem: NSStatusItem?, delegate: AppDelegate? = nil) {
-        self.statusItem = statusItem
+    init(delegate: AppDelegate? = nil) {
         self.delegate = delegate
         loadSettings()
         checkAccessibilityStatus()
@@ -837,12 +1051,14 @@ class UsageManager: ObservableObject {
 
         let rateLimit = json["rate_limit"] as? [String: Any]
         if let primary = parseWindow(rateLimit?["primary_window"] as? [String: Any]) {
+            hasPrimaryWindow = true
             sessionUsage = primary.percent
             sessionLimit = 100
             sessionLabel = primary.label
             sessionResetsAt = primary.resetsAt
             sessionWindowSeconds = primary.seconds
         } else {
+            hasPrimaryWindow = false
             sessionUsage = 0
             sessionResetsAt = nil
         }
@@ -910,8 +1126,7 @@ class UsageManager: ObservableObject {
     func updateStatusBar() {
         let sessionPercent = Int((Double(sessionUsage) / Double(sessionLimit)) * 100)
 
-        // Update the icon color
-        delegate?.updateStatusIcon(percentage: sessionPercent)
+        delegate?.refreshMenuBar()
 
         // Check for notification thresholds
         checkNotificationThresholds(percentage: sessionPercent)
@@ -1537,16 +1752,16 @@ struct UsageView: View {
     @ObservedObject var usageManager: UsageManager
     @ObservedObject var statusManager: StatusManager
     @ObservedObject var updateManager: UpdateManager
+    @ObservedObject var popupLayout: PopupLayout
     @State private var showingSettings: Bool = false
     @State private var showingStatusDetails: Bool = false
     @State private var measuredHeight: CGFloat = 250
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("appearance_mode") private var appearanceMode: String = "system"
     @AppStorage("reset_time_style") private var resetTimeStyle: String = "countdown"
+    @AppStorage(MenuBarUsageView.styleKey) private var menuBarStyle: String = "standard"
     @State private var now = Date()
     private let minuteTicker = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
-
-    private let maxPopupHeight: CGFloat = 600
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -1559,7 +1774,7 @@ struct UsageView: View {
                         }
                     )
             }
-            .frame(width: 360, height: min(max(measuredHeight, 100), maxPopupHeight))
+            .frame(width: 360, height: min(max(measuredHeight, 100), popupLayout.maxContentHeight))
             // Backdrop copied verbatim from ClaudeUsageBar 1.3.3 — the twins must
             // render identically (Maxime's rule: Claude is the reference, never
             // diverge from it).
@@ -1702,7 +1917,7 @@ struct UsageView: View {
                 }
 
                 UsageBar(value: usageManager.sessionPercentage,
-                         color: colorForPercentage(usageManager.sessionPercentage),
+                         color: UsageBar.color(for: usageManager.sessionPercentage),
                          pace: paceMarker(used: usageManager.sessionPercentage, resetsAt: usageManager.sessionResetsAt, window: TimeInterval(usageManager.sessionWindowSeconds)))
 
                 Text("\(Int(usageManager.sessionPercentage * 100))% used")
@@ -1725,7 +1940,7 @@ struct UsageView: View {
                     }
 
                     UsageBar(value: usageManager.weeklyPercentage,
-                             color: colorForPercentage(usageManager.weeklyPercentage),
+                             color: UsageBar.color(for: usageManager.weeklyPercentage),
                              pace: paceMarker(used: usageManager.weeklyPercentage, resetsAt: usageManager.weeklyResetsAt, window: TimeInterval(usageManager.weeklyWindowSeconds)))
 
                     Text("\(Int(usageManager.weeklyPercentage * 100))% used")
@@ -1749,7 +1964,7 @@ struct UsageView: View {
                     }
 
                     UsageBar(value: Double(limit.percent) / 100.0,
-                             color: colorForPercentage(Double(limit.percent) / 100.0),
+                             color: UsageBar.color(for: Double(limit.percent) / 100.0),
                              pace: paceMarker(used: Double(limit.percent) / 100.0, resetsAt: limit.resetsAt, window: TimeInterval(limit.windowSeconds)))
 
                     Text("\(limit.percent)% used")
@@ -2067,6 +2282,17 @@ struct UsageView: View {
                     Divider()
 
                     VStack(alignment: .leading, spacing: 4) {
+                        Text("Menu bar display")
+                            .font(.caption)
+                        ChoicePills(selection: Binding(
+                            get: { menuBarStyle },
+                            set: { (NSApp.delegate as? AppDelegate)?.setMenuBarStyle($0) }
+                        ), options: [("Status Bar Standard", "standard"), ("Status Bar Small", "small")])
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Reset times")
                             .font(.caption)
                         ChoicePills(selection: $resetTimeStyle,
@@ -2141,8 +2367,9 @@ struct UsageView: View {
                     Toggle(isOn: Binding(
                         get: { usageManager.paceMarkerEnabled },
                         set: { newValue in
-                            usageManager.paceMarkerEnabled = newValue
-                            usageManager.saveSettings()
+                             usageManager.paceMarkerEnabled = newValue
+                             usageManager.saveSettings()
+                             (NSApp.delegate as? AppDelegate)?.refreshMenuBar()
                         }
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -2208,7 +2435,11 @@ struct UsageView: View {
     }
 
     private func timeLeft(_ date: Date) -> String {
-        date <= now ? "now" : "in \(Self.countdown(to: date, from: now))"
+        Self.timeLeft(date, from: now)
+    }
+
+    static func timeLeft(_ date: Date, from now: Date) -> String {
+        date <= now ? "now" : "in \(countdown(to: date, from: now))"
     }
 
     /// Reset label, as time left or as a date per Settings > Reset times.
@@ -2286,8 +2517,12 @@ struct UsageView: View {
     // The row label already names the window ("Weekly (7 day)"), so the tooltip
     // doesn't repeat it — a longer string overflows the 360pt popup.
     func paceMarker(used: Double, resetsAt: Date?, window: TimeInterval) -> PaceMarker? {
-        guard usageManager.paceMarkerEnabled,
-              let pace = Pace(resetsAt: resetsAt, window: window) else { return nil }
+        Self.paceMarker(used: used, resetsAt: resetsAt, window: window, now: now,
+                        enabled: usageManager.paceMarkerEnabled)
+    }
+
+    static func paceMarker(used: Double, resetsAt: Date?, window: TimeInterval, now: Date, enabled: Bool) -> PaceMarker? {
+        guard enabled, let pace = Pace(resetsAt: resetsAt, window: window, now: now) else { return nil }
         let usedPct = Int((used * 100).rounded())
         let expectedPct = Int((pace.expected * 100).rounded())
         // Within 2 points counts as on pace; otherwise say which side of it you are.
@@ -2299,16 +2534,6 @@ struct UsageView: View {
         )
     }
 
-
-    func colorForPercentage(_ percentage: Double) -> Color {
-        if percentage < 0.7 {
-            return .green
-        } else if percentage < 0.9 {
-            return .orange
-        } else {
-            return .red
-        }
-    }
 
     func statusColor(for indicator: String) -> Color {
         switch indicator {

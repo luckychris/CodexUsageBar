@@ -18,6 +18,7 @@ mkdir -p "$APP_PATH/Contents/Resources"
 
 # Copy Info.plist
 cp Info.plist "$APP_PATH/Contents/"
+cp ChatGPTMark.svg "$APP_PATH/Contents/Resources/"
 
 # Create icon if it doesn't exist
 if [ ! -f "CodexUsageBar.icns" ]; then
