@@ -1,0 +1,20 @@
+1
+00:00:00,000 --> 00:00:01,501
+hello, i am your master
+
+2
+00:00:02,401 --> 00:00:03,707
+hello, i am your master
+
+3
+00:00:04,607 --> 00:00:06,137
+hello, i am your master
+
+4
+00:00:07,037 --> 00:00:08,424
+hello, i am your master
+
+5
+00:00:09,324 --> 00:00:11,100
+hello, i am your master
+

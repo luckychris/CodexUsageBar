@@ -1,0 +1,78 @@
+{
+  "provider": "kokoro",
+  "sample_rate": 24000,
+  "channels": 1,
+  "combined": {
+    "file": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/voiceover.wav",
+    "duration": 11.1
+  },
+  "captions": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/voiceover.srt",
+  "duration": 11.1,
+  "segments": [
+    {
+      "id": "01-heart",
+      "file": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/01-heart.wav",
+      "duration": 1.501,
+      "start": 0,
+      "end": 1.501,
+      "text": "hello, i am your master",
+      "voice": "af_heart",
+      "model": "kokoro",
+      "speed": 1,
+      "hash": "1c3ce71e70ed5e53",
+      "cached": false
+    },
+    {
+      "id": "02-fenrir",
+      "file": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/02-fenrir.wav",
+      "duration": 1.306,
+      "start": 2.401,
+      "end": 3.707,
+      "text": "hello, i am your master",
+      "voice": "am_fenrir",
+      "model": "kokoro",
+      "speed": 1,
+      "hash": "06f0e56432d2163b",
+      "cached": false
+    },
+    {
+      "id": "03-bella",
+      "file": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/03-bella.wav",
+      "duration": 1.53,
+      "start": 4.607,
+      "end": 6.137,
+      "text": "hello, i am your master",
+      "voice": "af_bella",
+      "model": "kokoro",
+      "speed": 1,
+      "hash": "b9cb4ae93fe07003",
+      "cached": false
+    },
+    {
+      "id": "04-adam",
+      "file": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/04-adam.wav",
+      "duration": 1.387,
+      "start": 7.037,
+      "end": 8.424,
+      "text": "hello, i am your master",
+      "voice": "am_adam",
+      "model": "kokoro",
+      "speed": 1,
+      "hash": "662f39680d2e988f",
+      "cached": false
+    },
+    {
+      "id": "05-nicole",
+      "file": "/Users/chris/Downloads/github repos/codex-usage-bar/CodexUsageBar/reel/voice-samples/05-nicole.wav",
+      "duration": 1.777,
+      "start": 9.324,
+      "end": 11.1,
+      "text": "hello, i am your master",
+      "voice": "af_nicole",
+      "model": "kokoro",
+      "speed": 1,
+      "hash": "2f5ccf16cb39daa0",
+      "cached": false
+    }
+  ]
+}
